@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SidecarLedger development choices",
+    "description": "After reading workspace source in a development session, the agent can ask you to choose the next step in the native DSH question panel. Continue authorized work, request a read-only evaluation, skip, or enter a correction. Session ledgers stay in the local DSH data directory when the plugin is disabled."
+  }
+}

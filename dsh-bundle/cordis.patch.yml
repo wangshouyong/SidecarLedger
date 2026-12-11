@@ -1,0 +1,6 @@
+- insert:
+    - id: sidecar-ledger-development
+      name: 'sidecar-ledger-dsh/development'
+      inject: [workingDirectory]
+      config:
+        stateDir: !!js dshHomePath('sidecar-ledger')

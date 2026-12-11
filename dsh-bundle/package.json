@@ -1,0 +1,31 @@
+{
+  "name": "sidecar-ledger-dsh",
+  "version": "0.3.0",
+  "private": true,
+  "license": "BUSL-1.1",
+  "description": "Source-grounded route choices in ordinary DeepSeek Harness development sessions.",
+  "type": "module",
+  "engines": { "dsh": "0.2.2-rc.5" },
+  "exports": {
+    ".": "./development.js",
+    "./development": "./development.js",
+    "./locale/*.json": "./locale/*.json",
+    "./development/locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./development/icon": "./icon.svg"
+  },
+  "files": [
+    "development.js",
+    "global.js",
+    "global-choice.js",
+    "core/sidecar-ledger.mjs",
+    "core/ledger-store.mjs",
+    "core/ledger-policy.mjs",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}
