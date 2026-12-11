@@ -2,7 +2,7 @@
 
 适配器 v0.3.0 将 SidecarLedger 本体 v0.2.0 接入 DSH 普通开发会话。模型在工作区读取源码后，如果下一步涉及需要你决定的取舍，可以调用 `sidecar_route_choice`。DSH 会在原生问答面板中展示引用的源码位置、下一步操作和两个选项。是否提出问题取决于模型判断。
 
-本包供非生产评估使用，适用 [BSL 1.1](LICENSE)。生产试用需要授权方另行书面同意，可在[项目仓库申请免费试点](https://github.com/wangshouyong/SidecarLedger/issues/new?template=production-pilot.md)。本次版本于 2028 年 12 月 12 日转为 Apache-2.0。
+本包允许非商业学术研究与教学、个人非商业使用，以及企业内部非生产验证。商用须事先取得版权方的单独书面授权，包括内部生产部署、商业产品集成和付费客户项目。[许可全文](LICENSE) · [联系商用授权](https://github.com/wangshouyong/SidecarLedger/issues/new?template=commercial-authorization.md)
 
 ## 安装与使用
 

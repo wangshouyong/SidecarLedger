@@ -2,7 +2,7 @@
   "name": "sidecar-ledger-dsh",
   "version": "0.3.0",
   "private": true,
-  "license": "BUSL-1.1",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Source-grounded route choices in ordinary DeepSeek Harness development sessions.",
   "type": "module",
   "engines": { "dsh": "0.2.2-rc.5" },

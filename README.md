@@ -6,7 +6,7 @@ You ask your AI coding assistant to add an **Export** button to an orders page. 
 
 **SidecarLedger gives a coding assistant a way to ask you that question before it writes the wrong behavior.** It remembers your answer and what you agreed the assistant could do next. It runs in Node.js and is designed for people building or extending AI coding agents.
 
-[简体中文](README.zh-CN.md) · [Runnable example](examples/model-selector.mjs) · [Evaluation license and free pilots](#evaluation-license-and-free-production-pilots)
+[简体中文](README.zh-CN.md) · [Runnable example](examples/model-selector.mjs) · [Permitted uses and commercial authorization](#permitted-uses-and-commercial-authorization)
 
 ## Three moments when it helps
 
@@ -78,8 +78,8 @@ The portable tests exercise SQLite persistence, restart recovery, concurrent CLI
 node --test ledger-core.test.mjs ledger-concurrency.test.mjs
 ```
 
-## Evaluation license and free production pilots
+## Permitted uses and commercial authorization
 
-This release is source-available under BSL 1.1. Individuals and companies can evaluate it in non-production for free. Production use, including internal deployment, requires separate written permission from the licensor. This release converts to Apache-2.0 on **December 12, 2028**. [License](LICENSE)
+This source-available release permits non-commercial academic research and teaching, personal non-commercial use, and internal, non-production verification by an enterprise. A team can test compatibility in a sandbox under this license. Using it in the team’s daily production workflow, shipping it in a commercial IDE, selling a hosted service, or using it for paid client work requires separate written authorization from the copyright holder. [License](LICENSE) · [Contact for commercial authorization](https://github.com/wangshouyong/SidecarLedger/issues/new?template=commercial-authorization.md)
 
-Teams can request a free production pilot in exchange for a short review of one real decision. What was the assistant about to do? Did it ask too early, too late or at the right time? Did the answer change the next action? Share only anonymized information in the request. The pilot starts when the licensor grants written permission. [Request a free pilot](https://github.com/wangshouyong/SidecarLedger/issues/new?template=production-pilot.md)
+Tried it on a shareable task? Tell us what the assistant was about to do, when you would have wanted it to ask, and whether the answer changed the next action. [Share feedback](https://github.com/wangshouyong/SidecarLedger/issues)

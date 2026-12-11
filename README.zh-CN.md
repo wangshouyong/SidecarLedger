@@ -6,7 +6,7 @@
 
 **SidecarLedger 让 AI 编程助手能在写下这类决定前问你一句，再记住你的回答，以及你同意它接下来做什么。** 它是给编程助手开发者接入的 Node.js 工具。下面是接入后可以怎样用它。
 
-[English](README.md) · [可运行示例](examples/model-selector.mjs) · [早期评估版与免费试点](#评估与免费生产试点)
+[English](README.md) · [可运行示例](examples/model-selector.mjs) · [许可范围与商用授权](#许可范围与商用授权)
 
 ## 三个场景，看它什么时候派得上用场
 
@@ -63,8 +63,8 @@ node examples/model-selector.mjs
 node --test ledger-core.test.mjs ledger-concurrency.test.mjs
 ```
 
-## 评估与免费生产试点
+## 许可范围与商用授权
 
-本版源码可见。个人和企业均可按 BSL 1.1 免费进行非生产评估。生产使用（含公司内部生产部署）需要授权方另行书面许可。本次公开版本于 **2028 年 12 月 12 日**转为 Apache-2.0。[许可证](LICENSE)
+本版源码可见，允许非商业学术研究与教学、个人非商业使用，以及企业内部非生产验证。公司在测试环境里验证兼容性，可以直接使用。接入公司的日常生产流程、嵌入商业 IDE、提供商业托管服务，或用它做付费客户项目，都须事先取得版权方的单独书面授权。[许可全文](LICENSE) · [联系商用授权](https://github.com/wangshouyong/SidecarLedger/issues/new?template=commercial-authorization.md)
 
-愿意试用的团队可以申请免费生产试点。我们想听一个具体例子：当时助手准备做什么，它问早了、问晚了，还是恰好该问？那次对话改变了你的下一步吗？申请时请只分享脱敏信息，收到书面许可后再开始生产试点。[申请免费试点](https://github.com/wangshouyong/SidecarLedger/issues/new?template=production-pilot.md)
+如果你在可分享的任务里试过它，我们想听一个具体例子：助手当时准备做什么，你希望它在哪一步问，那次回答有没有改变下一步？[分享脱敏反馈](https://github.com/wangshouyong/SidecarLedger/issues)
