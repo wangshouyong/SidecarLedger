@@ -1,4 +1,6 @@
-# SidecarLedger
+# SidecarLedger — a local decision ledger that makes an AI coding agent ask before committing to a product fork
+
+[![Core CI on Linux and Windows](https://github.com/wangshouyong/SidecarLedger/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wangshouyong/SidecarLedger/actions/workflows/ci.yml)
 
 You ask your AI coding assistant to add an **Export** button to an orders page. It builds one. You click it and get the 20 orders on screen. You meant all 800 orders that matched your filter. The button works, the tests pass, and someone still has to redo the export.
 
@@ -20,9 +22,21 @@ Either design needs to remember which model you picked for this chat. The assist
 
 The app defaults to `compact`, but you selected `detailed` for this chat. Choosing a read-only evaluation lets the assistant inspect which value the new component should display. Editing the component requires separate authority. Now consider a second run. While the question is open, you say, “Just document how it works today.” Once the host records the new goal, a late click on the old question cannot authorize the earlier plan. The example below exercises both paths.
 
+## Why ask at that particular moment?
+
+We paused the model-switcher task at two points. Just before the assistant saved the current model, either answer about the menu would have led to exactly the same storage code. Just before it wired up the menu, the answer determined which list the next line would read. That gave us a design rule: **finish the work both routes need. Ask when the answer changes the next action and guessing wrong would mean doing it again.**
+
+Two replays we excluded taught us something else. In each, the user's correction had already reached the inbox before the proposed action, even though it appeared in the chat transcript later. Judging by the transcript alone would have given the assistant credit for a question it was already too late to ask. The ledger tracks receipt and handling separately. It holds an old grant while a new message awaits review and invalidates the old choice if the goal changes.
+
+## How a choice travels through the code
+
+1. **The assistant identifies the choice.** In DSH it quotes a line it actually read during this turn, names its next action and explains what the user needs to decide. The model judges whether the line supports the question. The adapter checks that the quoted text appeared in the read result. [Source check](dsh-bundle/global.js)
+2. **The ledger checks whether the question can be shown.** It checks the goal revision, evidence references, previous proposals and remaining question budget. A host can use shadow mode to record questions it would have asked. Interactive mode allows two displayed questions per task by default. [Ledger rules](sidecar-ledger.mjs)
+3. **The host acts on the answer.** A read-only evaluation gets a single-use grant tied to that goal revision and action. SQLite stores the decision and its receipt so a restarted host can tell whether the grant has been spent. The host retains control over file access. [Runnable example](examples/model-selector.mjs) · [Concurrency tests](ledger-concurrency.test.mjs)
+
 ## Try it locally
 
-Use Node.js 24.14.1. The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
+Use Node.js 22 LTS from 22.16.0 onward, or Node.js 24+. The core uses SQLite’s `database.isTransaction` for rollback. CI runs the commands below on 22.16.0, 22.23.4 and 24.14.1. This checkout contains [core v0.2.0](package.json) and [DSH adapter v0.3.0](dsh-bundle/package.json). The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
 
 ```sh
 git clone https://github.com/wangshouyong/SidecarLedger.git
@@ -34,7 +48,7 @@ Look for `implement scope rejected` when the host tries to spend a read-only gra
 
 ## Integrate it into a coding agent
 
-The model judges whether a request leaves a meaningful choice open. SidecarLedger records the source evidence, question, answer and action grant in SQLite. The host shows the question to the user and checks the grant before dispatching the action. Start in **shadow mode** to record eligible questions silently. Interactive mode allows two displayed questions per task by default.
+In a ReAct loop, a natural place for this check is after the assistant observes a tool result and before it chooses its next action. We first replayed historical tasks to study that timing, then built the SQLite core independently of any host. The DSH adapter adds source reads and native questions. The next question for pilots is whether an interruption helps while there is still time to change course.
 
 - **DeepSeek Harness** users can install the adapter. The assistant can quote a line it just read and open a native choice between continuing the authorized work and evaluating an alternative read-only. [Adapter guide](dsh-bundle/README.md)
 - **Other agent hosts** can embed `openLedger()` or use the JSON CLI. Give the model the `agent` interface. Keep `host` and database write access with the trusted code that handles user input and tool calls. [API contract](CORE-CONTRACT.zh-CN.md) · [CLI](ledger-cli.mjs)

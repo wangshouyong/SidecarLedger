@@ -4,7 +4,7 @@
 
 ## 运行与边界
 
-- Node.js 24，使用内置 `node:sqlite`。已验证的版本为 24.14.1，Node 在此版本仍标记该接口为实验性。数据库事务同时提交审计事件、查询投影与幂等收据。SQLite 使用 WAL、完整同步和写事务，数据库文件与其 WAL 应位于同一台机器的本地文件系统。数据库格式以 `application_id` 和 `user_version` 标识。
+- 支持 Node.js 22 LTS（22.16.0 起）及 24.0.0 以上版本，使用内置 `node:sqlite`。22.x 的最低版本取决于事务回滚使用的 `database.isTransaction`。各测试版本及运行结果见[公开 CI](https://github.com/wangshouyong/SidecarLedger/actions/workflows/ci.yml)。数据库事务同时提交审计事件、查询投影与幂等收据。SQLite 使用 WAL、完整同步和写事务，数据库文件与其 WAL 应位于同一台机器的本地文件系统。数据库格式以 `application_id` 和 `user_version` 标识。
 - API 以 `openLedger(file)` 返回 `host`、`agent` 和 `close`。宿主绑定真实用户及工具来源，只把 `agent` 方法注册给模型。命令行是有数据库访问权限的本机操作者入口。持有宿主接口或数据库写权限的进程属于可信边界。
 - 本体根据输入证据和策略决定是否提交提议。证据是否支持模型的语义归因仍由复审节点判断。实际界面展示、用户身份验证、暂停或派发 DSH 工具以及恢复 Agent 循环由宿主接入负责。
 - 业务结果使用 `status`。入参错误、版本冲突、对象找不到、操作标识冲突抛出 `LedgerError` 与稳定的 `code`。业务拒绝也可重放。变更命令需要 `opId`，同任务同入口同操作标识重放返回原业务收据并标记 `replayed`，不同参数则报冲突。重放收据只用于对账。待处理消息状态变化后重试业务判断时使用新的 `opId`。适配器依据当前投影、待处理用户消息和未使用授权决定能否派发。

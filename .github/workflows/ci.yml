@@ -1,0 +1,25 @@
+name: Core CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22.16.0', '22.23.4', '24.14.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run the model-selector example
+        run: node examples/model-selector.mjs
+      - name: Test SQLite persistence and CLI concurrency
+        run: node --test ledger-core.test.mjs ledger-concurrency.test.mjs

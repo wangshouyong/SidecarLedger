@@ -1,0 +1,18 @@
+{
+  "name": "sidecar-ledger",
+  "version": "0.2.0",
+  "private": true,
+  "description": "A local SQLite decision ledger for AI coding agents facing a product choice.",
+  "license": "BUSL-1.1",
+  "type": "module",
+  "exports": "./sidecar-ledger.mjs",
+  "engines": { "node": "^22.16.0 || >=24.0.0" },
+  "scripts": {
+    "example": "node examples/model-selector.mjs",
+    "test": "node --test ledger-core.test.mjs ledger-concurrency.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wangshouyong/SidecarLedger.git"
+  }
+}
