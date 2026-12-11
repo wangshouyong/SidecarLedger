@@ -1,16 +1,28 @@
 # SidecarLedger
 
-[简体中文](README.zh-CN.md) · [Run the model-selector example](examples/model-selector.mjs) · [DSH adapter](dsh-bundle/README.md) · [License](LICENSE)
+You ask your AI coding assistant to add an **Export** button to an orders page. It builds one. You click it and get the 20 orders on screen. You meant all 800 orders that matched your filter. The button works, the tests pass, and someone still has to redo the export.
 
-**Source-available evaluation release.** Individuals and companies can run non-production evaluations under BSL 1.1. To use this version in production, including internal deployment, obtain a separate written license. We offer free production pilots in exchange for a short review of a real decision. Describe your host, workflow and proposed trial in a [pilot request](https://github.com/wangshouyong/SidecarLedger/issues/new?template=production-pilot.md). Production permission begins when the licensor grants it in writing. This release converts to [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) on **December 12, 2028**.
+**SidecarLedger gives a coding assistant a way to ask you that question before it writes the wrong behavior.** It remembers your answer and what you agreed the assistant could do next. It runs in Node.js and is designed for people building or extending AI coding agents.
 
-SidecarLedger is a local SQLite decision ledger for AI coding agents. It gives an agent host a way to ask a developer a product question just before a code change commits to one interpretation. The ledger records the evidence behind the question, the developer’s answer and the exact action that answer permits.
+[简体中文](README.zh-CN.md) · [Runnable example](examples/model-selector.mjs) · [Evaluation license and free pilots](#evaluation-license-and-free-production-pilots)
 
-## The dropdown that needs a product decision
+## Three moments when it helps
 
-A developer asks for a model switcher in chat. Both possible implementations need to save the selected model ID. The agent can finish that work immediately. Then it reaches the line that supplies the dropdown options. **Should chat show every model returned by the gateway, or only the models enabled in Settings?** Either implementation can pass its tests. The developer owns the choice.
+### “Add an export button to the orders page”
 
-In a React application, the fork could be the array passed to `<ModelPicker models={…} />`. SidecarLedger runs in the Node.js agent host. The runnable example uses a related decision about the selected value. The saved default is `compact`, while the session override is `detailed`. A scripted host uses real SQLite transactions to show how a read-only evaluation resolves the value a component would receive, and how a later correction invalidates a pending choice. You can run it offline without installing React, calling an LLM or providing an API key.
+The assistant reads the page and finds a date filter and a table that shows 20 rows at a time. It can work out where the button goes. When it reaches the code that fetches the rows, the requirement leaves a choice open. **“Should the download contain the 20 orders on this page or all 800 that match your filter?”** If you choose all 800, switching pages should have no effect on the export. This is an illustrative scenario.
+
+### “Let me switch models inside a chat”
+
+Either design needs to remember which model you picked for this chat. The assistant can finish that shared work. The question comes when it builds the menu. **“Should the menu list every model the gateway offers, or just the ones you enabled in Settings?”** This choice came up in a recorded development task. If the request already says “enabled models only,” the assistant has its answer. [Evaluation results](#what-have-we-tested)
+
+### “First, check what would change if we replaced the picker”
+
+The app defaults to `compact`, but you selected `detailed` for this chat. Choosing a read-only evaluation lets the assistant inspect which value the new component should display. Editing the component requires separate authority. Now consider a second run. While the question is open, you say, “Just document how it works today.” Once the host records the new goal, a late click on the old question cannot authorize the earlier plan. The example below exercises both paths.
+
+## Try it locally
+
+Use Node.js 24.14.1. The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
 
 ```sh
 git clone https://github.com/wangshouyong/SidecarLedger.git
@@ -18,19 +30,14 @@ cd SidecarLedger
 node examples/model-selector.mjs
 ```
 
-Use Node.js 24.14.1 for the tested `node:sqlite` runtime. The standalone core has zero third-party runtime dependencies.
+Look for `implement scope rejected` when the host tries to spend a read-only grant on an edit. Then look for `old choice=not-open (invalidated)` after the correction. The example inspects the value a React component would receive. All the code that runs here is Node.js. [Example source](examples/model-selector.mjs)
 
-## What the host gets
+## Integrate it into a coding agent
 
-| When | What the ledger does |
-| --- | --- |
-| Both routes share the next step | Keeps the review internal. A host can also run in shadow mode to record eligible proposals without showing a question. |
-| The next edit fixes a costly product choice | Checks the submitted evidence references, task revision, decision stage and interruption budget. The default budget allows two displayed questions per task. |
-| The developer selects an alternative | Issues a single-use grant bound to a revision, scope and action key. A grant to evaluate a route permits only that evaluation. |
-| A correction arrives before dispatch | A pending user message defers grant consumption. When the host classifies the message as a goal revision, old proposals and unused grants become invalid. |
-| The host retries or restarts | SQLite retains operation receipts, delivery state and an ordered audit trail. A retry with the same operation ID and input returns the original receipt. |
+The model judges whether a request leaves a meaningful choice open. SidecarLedger records the source evidence, question, answer and action grant in SQLite. The host shows the question to the user and checks the grant before dispatching the action. Start in **shadow mode** to record eligible questions silently. Interactive mode allows two displayed questions per task by default.
 
-## Embed it in an agent loop
+- **DeepSeek Harness** users can install the adapter. The assistant can quote a line it just read and open a native choice between continuing the authorized work and evaluating an alternative read-only. [Adapter guide](dsh-bundle/README.md)
+- **Other agent hosts** can embed `openLedger()` or use the JSON CLI. Give the model the `agent` interface. Keep `host` and database write access with the trusted code that handles user input and tool calls. [API contract](CORE-CONTRACT.zh-CN.md) · [CLI](ledger-cli.mjs)
 
 ```js
 import { openLedger } from './sidecar-ledger.mjs';
@@ -47,18 +54,18 @@ try {
 }
 ```
 
-Give the model the `agent` interface. Keep `host` with the code that authenticates user input, confirms delivery, consumes grants and dispatches tools. The model or review logic supplies the semantic judgment about ambiguity. The ledger enforces the protocol on the evidence and decisions it receives. Anyone with database write access is inside the trust boundary. The [API contract](CORE-CONTRACT.zh-CN.md) lists operations, modes, retries and proposal fields. The [JSON CLI](ledger-cli.mjs) exposes the same two roles for local scripts.
+## What have we tested?
 
-The [DeepSeek Harness adapter](dsh-bundle/README.md) demonstrates a human-in-the-loop approval workflow in a coding agent. After a source read, the model can cite an exact line and request a native choice between continuing the authorized work and evaluating an alternative read-only. Ordinary tool permissions remain with the host. Other hosts can embed the core and supply their own UI and tool dispatch.
+In a replay of five pairs of early and late task snapshots, the revised review rule asked zero questions at the early checkpoints and one at the later checkpoints. That question was about which models to list in chat. Three controls were expected to stay quiet. One case had an inconclusive reference judgment. The sample is too small to estimate false positives, missed decisions or time saved.
 
-## What has been measured?
-
-In a local replay of five paired task snapshots, the revised review rule asked zero questions at the earlier points and one at the later points. The later question was the model-catalog choice above. The five pairs include three expected-silent controls and one case with an inconclusive reference judgment. This sample is too small to estimate time saved, false positives or missed decisions. The public example is a synthetic reproduction of the decision pattern. Private session transcripts are excluded.
-
-Run the portable core and CLI tests from the repository root. They exercise real SQLite files, restart recovery, concurrent CLI writers, retries and single-use grant consumption. The optional adapter suite needs a matching DSH installation. Its setup is in the [adapter guide](dsh-bundle/README.md).
+The portable tests exercise SQLite persistence, restart recovery, concurrent CLI writers and single-use grants. The repository includes shareable test inputs. Private session transcripts stay local.
 
 ```sh
 node --test ledger-core.test.mjs ledger-concurrency.test.mjs
 ```
 
-If you try this in another agent host, a short issue describing the fork, the evidence available *before* the edit, and whether you would have wanted an interruption will help evaluate the timing rule. Please use a shareable example.
+## Evaluation license and free production pilots
+
+This release is source-available under BSL 1.1. Individuals and companies can evaluate it in non-production for free. Production use, including internal deployment, requires separate written permission from the licensor. This release converts to Apache-2.0 on **December 12, 2028**. [License](LICENSE)
+
+Teams can request a free production pilot in exchange for a short review of one real decision. What was the assistant about to do? Did it ask too early, too late or at the right time? Did the answer change the next action? Share only anonymized information in the request. The pilot starts when the licensor grants written permission. [Request a free pilot](https://github.com/wangshouyong/SidecarLedger/issues/new?template=production-pilot.md)
