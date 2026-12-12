@@ -4,3 +4,4 @@
       inject: [workingDirectory]
       config:
         stateDir: !!js dshHomePath('sidecar-ledger')
+        refactorPreference: balanced

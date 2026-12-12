@@ -1,6 +1,6 @@
 {
   "name": "sidecar-ledger-dsh",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "Source-grounded route choices in ordinary DeepSeek Harness development sessions.",

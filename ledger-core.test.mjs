@@ -23,13 +23,14 @@ function makeTemp(t, close = () => {}) {
   return join(directory, 'ledger.sqlite');
 }
 
-function fixture(t, { fallback = route, mode, policy, goal = '三块内容一起移动', sourceRef = 'message:1' } = {}) {
+function fixture(t, { fallback = route, mode, policy, refactorPreference, goal = '三块内容一起移动', sourceRef = 'message:1' } = {}) {
   let ledger;
   const path = makeTemp(t, () => ledger?.close());
   let tick = 1_000;
   ledger = openLedger(path, { clock: () => tick });
   let count = 0;
   const initial = { taskId, opId: 'init', goal, sourceRef, route: fallback };
+  if (refactorPreference !== undefined) initial.refactorPreference = refactorPreference;
   assert.equal(ledger.host.startTask(initial).status, 'created');
   const send = (actor, method, value = {}) => ledger[actor][method]({ taskId, opId: `op-${++count}`, ...value });
   if (mode) send('host', 'configure', { mode, ...(policy ? { policy } : {}) });
@@ -87,7 +88,8 @@ function answer(f, delivery, value, extra = {}) {
 
 test('持久化追加事件、正交读写接口、分页及幂等启动', t => {
   const f = fixture(t);
-  assert.equal(CORE_VERSION, '0.2.0');
+  assert.equal(CORE_VERSION, '0.3.0');
+  assert.equal(f.status().refactorPreference, 'balanced');
   assert.equal(f.status().mode, 'off');
   assert.equal(f.ledger.agent.answer, undefined);
   assert.equal(f.ledger.agent.consumeGrant, undefined);
@@ -222,7 +224,8 @@ test('L3 实施要求证据绑定具体动作和明确选项，跳过保守继�
   assert.deepEqual(answer(f, delivery, 'skip').resume, { kind: 'continue', route });
   assert.equal(f.status().grants.length, 0);
   assert.equal(f.audit().some(row => row.kind === 'grant.issued'), false);
-  assert.deepEqual(f.audit().find(row => row.kind === 'user.decision').data, { sourceRef: 'ui:choice', outcome: 'skip' });
+  assert.deepEqual(f.audit().find(row => row.kind === 'user.decision').data,
+    { sourceRef: 'ui:choice', outcome: 'skip', refactorPreference: 'balanced' });
   addFact(f, 'cost-change');
   const revised = { ...packet, id: 'P2', basisKey: 'new-cost', evidenceRefs: [...packet.evidenceRefs, 'cost-change'] };
   assert.equal(submit(f, revised).status, 'registered');
@@ -325,6 +328,120 @@ test('实质依据去重，拒绝后要求新来源，两次拒绝启动冷却',
   assert.equal(submit(f, third).status, 'registered');
   queue(f, ['containers'], { issueKey: 'other' });
   assert.equal(submit(f, proposal(f, { id: 'P4', issueKey: 'other' })).status, 'budget');
+});
+
+test('同一证据前缀下三档偏好保留相同的门禁、影子记录、预算与授权要求', t => {
+  for (const refactorPreference of ['conservative', 'balanced', 'exploratory']) {
+    const f = fixture(t, { mode: 'shadow', refactorPreference, policy: { version: 'one-card', budget: 1 } });
+    addFact(f, 'containers');
+    assert.equal(queue(f, [], { candidate: false }).status, 'below-threshold');
+    assert.equal(queue(f).voi, 'high');
+    assert.equal(submit(f, proposal(f, { canCheckFirst: true })).status, 'internal-only');
+    assert.equal(submit(f).status, 'shadow');
+    assert.equal(f.status().budget.available, 1);
+    assert.equal(f.send('host', 'claimDelivery', { proposalId: 'P1' }).status, 'not-open');
+    f.send('host', 'configure', { mode: 'interactive' });
+    assert.throws(() => submit(f, proposal(f, { level: 3 }, 'implement')), { code: 'unsupported_implementation' });
+    assert.equal(submit(f, proposal(f, { id: 'live' })).status, 'registered');
+    assert.equal(submit(f, proposal(f, { id: 'repeat' })).status, 'duplicate');
+    queue(f, ['containers'], { issueKey: 'other' });
+    assert.equal(submit(f, proposal(f, { id: 'other', issueKey: 'other' })).status, 'budget');
+    const snapshot = f.ledger.agent.status({ taskId });
+    assert.equal(snapshot.refactorPreference, refactorPreference);
+    assert.deepEqual(snapshot.proposals.map(p => p.refactorPreference), [refactorPreference, refactorPreference]);
+    assert.deepEqual(snapshot.budget, { limit: 1, shown: 0, held: 1, available: 0 });
+    assert.deepEqual(f.status().grants, []);
+    const events = f.audit();
+    assert.deepEqual(events.filter(e => e.kind === 'decision.evaluated').map(e => e.data.status),
+      ['internal-only', 'shadow', 'registered', 'duplicate', 'budget']);
+    for (const e of events.filter(e => e.kind.startsWith('decision.'))) assert.equal(e.data.refactorPreference, refactorPreference);
+    assert.equal(answer(f, launch(f, 'live'), 'skip').resume.route.id, route.id);
+    assert.deepEqual(f.status().grants, []);
+  }
+});
+
+test('单独更新偏好不改旧提议、预算与授权，审计记录各自发生时的偏好', t => {
+  const f = fixture(t, { mode: 'interactive', refactorPreference: 'conservative' });
+  addFact(f, 'containers');
+  queue(f);
+  submit(f);
+  const active = answer(f, launch(f), 'change').resume;
+  queue(f, ['containers'], { issueKey: 'other' });
+  const other = proposal(f, { id: 'P2', issueKey: 'other' });
+  assert.equal(submit(f, other).status, 'registered');
+  const before = f.status();
+  const change = { mode: 'interactive', opId: 'set-preference', refactorPreference: 'exploratory' };
+  assert.equal(f.send('host', 'configure', change).status, 'configured');
+  f.reopen();
+  assert.equal(f.send('host', 'configure', change).replayed, true);
+  assert.throws(() => f.send('host', 'configure', { ...change, refactorPreference: 'balanced' }), { code: 'operation_conflict' });
+  assert.equal(f.send('host', 'configure', { mode: 'interactive' }).status, 'unchanged');
+  const after = f.status();
+  assert.equal(after.refactorPreference, 'exploratory');
+  for (const field of ['revision', 'mode', 'policy', 'route', 'proposals', 'grants', 'budget']) assert.deepEqual(after[field], before[field]);
+  assert.equal(submit(f, { ...other, id: 'repeat' }).status, 'duplicate');
+  assert.equal(f.send('host', 'consumeGrant', { revision: 1, grantId: active.grantId, scope: active.scope, actionKey: active.actionKey }).status, 'authorized');
+  assert.equal(answer(f, launch(f, 'P2'), 'keep').status, 'selected');
+  assert.equal(f.status().proposals.find(p => p.id === 'P2').refactorPreference, 'conservative');
+  const history = f.audit().filter(e => e.entityId === 'P2' && (e.kind.startsWith('decision.') || e.kind === 'user.decision'));
+  assert.deepEqual(history.map(e => [e.kind, e.data.refactorPreference]), [
+    ['decision.evaluated', 'conservative'], ['decision.registered', 'conservative'],
+    ['decision.selected', 'exploratory'], ['user.decision', 'exploratory'],
+  ]);
+  f.send('host', 'receiveUserMessage', { messageId: 'revise', sequence: 1, sourceRef: 'message:2' });
+  f.send('host', 'classifyUserMessage', { messageId: 'revise', disposition: 'revise', goal: '新目标', route });
+  assert.equal(f.status().refactorPreference, 'exploratory');
+});
+
+test('偏好只接受三个精确字符串，拒绝非法配置且原子保留状态', t => {
+  const f = fixture(t);
+  const before = f.audit();
+  for (const refactorPreference of [null, '', 'Balanced', 'exploratory ', false, 1, {}, [], undefined]) {
+    assert.throws(() => f.ledger.host.startTask({ ...f.initial, taskId: 'invalid-task', refactorPreference }), { code: 'invalid_input' });
+    assert.throws(() => f.send('host', 'configure', { mode: 'interactive', refactorPreference }), { code: 'invalid_input' });
+  }
+  assert.throws(() => f.ledger.host.status({ taskId: 'invalid-task' }), { code: 'task_not_found' });
+  assert.equal(f.status().mode, 'off');
+  assert.equal(f.status().refactorPreference, 'balanced');
+  assert.deepEqual(f.audit(), before);
+});
+
+test('读取 0.2 任务及提议的缺省偏好，重放旧收据保持原值', t => {
+  const f = fixture(t, { fallback: null, goal: 'legacy goal', sourceRef: 'legacy-message' });
+  const configure = { taskId, opId: 'legacy-config', mode: 'interactive' };
+  f.ledger.host.configure(configure);
+  addFact(f, 'containers');
+  queue(f);
+  submit(f);
+  const db = new DatabaseSync(f.path);
+  try {
+    // Schema 1 used JSON projections. Restore their pre-0.3 shapes and the exact 0.2 receipt fingerprints.
+    db.exec(`UPDATE frames SET body = json_remove(body, '$.refactorPreference');
+      UPDATE items SET body = json_remove(body, '$.refactorPreference') WHERE bucket = 'proposal';
+      UPDATE events SET data = json_remove(data, '$.refactorPreference', '$.from.refactorPreference');`);
+    const update = db.prepare('UPDATE receipts SET fingerprint = ?, result = ? WHERE task_id = ? AND op_id = ?');
+    update.run('b0b87d1e80eeb17986061caa9a8da2e28fd54e8772de3170e4cca6091b45b8dd',
+      '{"status":"created","taskId":"scroll","revision":1}', taskId, 'init');
+    update.run('fe7ad89eb524ecea1df4c3840240e73be6914e6c31d931138556a2112120992e',
+      '{"status":"configured","mode":"interactive","policyVersion":"v0.2-default"}', taskId, 'legacy-config');
+  } finally {
+    db.close();
+  }
+  f.reopen();
+  assert.equal(f.ledger.agent.status({ taskId }).refactorPreference, 'balanced');
+  assert.equal(f.status().proposals[0].refactorPreference, 'balanced');
+  const oldEvents = f.audit();
+  assert.equal(Object.hasOwn(oldEvents.find(e => e.kind === 'decision.registered').data, 'refactorPreference'), false);
+  assert.deepEqual(f.ledger.host.startTask(f.initial), { status: 'created', taskId, revision: 1, replayed: true });
+  assert.deepEqual(f.ledger.host.configure(configure), { status: 'configured', mode: 'interactive', policyVersion: 'v0.2-default', replayed: true });
+  assert.deepEqual(f.audit(), oldEvents);
+  f.send('host', 'configure', { mode: 'interactive', refactorPreference: 'exploratory' });
+  f.reopen();
+  const claim = f.send('host', 'claimDelivery', { proposalId: 'P1' });
+  assert.equal(claim.proposal.refactorPreference, 'balanced');
+  assert.equal(f.status().refactorPreference, 'exploratory');
+  assert.equal(f.ledger.host.configure(configure).replayed, true);
+  assert.equal(f.status().refactorPreference, 'exploratory');
 });
 
 test('拒绝打开其他应用的 SQLite 文件且未更改文件内容', t => {

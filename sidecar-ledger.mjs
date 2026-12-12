@@ -1,11 +1,11 @@
 import { openStore } from './ledger-store.mjs';
 import {
   LedgerError, requireCondition, fields, identifier, text, integer, choice, flag, references, digest,
-  DEFAULT_POLICY, FACT_KINDS, OBSERVATION_KINDS, policyFrom, routeFrom, proposalFrom,
+  DEFAULT_POLICY, FACT_KINDS, OBSERVATION_KINDS, policyFrom, refactorPreferenceFrom, routeFrom, proposalFrom,
 } from './ledger-policy.mjs';
 
 export { LedgerError };
-export const CORE_VERSION = '0.2.0';
+export const CORE_VERSION = '0.3.0';
 
 const OPEN = new Set(['registered', 'offered', 'shown']);
 const ACKNOWLEDGED = new Set(['shown', 'never']);
@@ -24,6 +24,7 @@ export function openLedger(filename, { clock = Date.now, busyTimeoutMs = 5000 } 
   function frameFor(taskId) {
     const frame = store.getFrame(taskId);
     requireCondition(frame, 'task_not_found', 'task does not exist');
+    frame.refactorPreference = refactorPreferenceFrom(frame);
     return frame;
   }
 
@@ -60,8 +61,9 @@ export function openLedger(filename, { clock = Date.now, busyTimeoutMs = 5000 } 
   }
 
   function startTask(input) {
-    operationKeys(input, ['goal', 'sourceRef', 'route']);
+    operationKeys(input, ['goal', 'sourceRef', 'route'], ['refactorPreference']);
     const { taskId, opId } = input;
+    const refactorPreference = refactorPreferenceFrom(input);
     const route = routeFrom(input.route);
     const goal = text(input.goal, 'goal');
     const sourceRef = text(input.sourceRef, 'sourceRef');
@@ -73,10 +75,10 @@ export function openLedger(filename, { clock = Date.now, busyTimeoutMs = 5000 } 
         if (prior) return prior;
         throw new LedgerError('task_exists', 'task already exists');
       }
-      const frame = { taskId, revision: 1, goal, sourceRef, route, mode: 'off', policy: DEFAULT_POLICY, inboxSequence: 0 };
+      const frame = { taskId, revision: 1, goal, sourceRef, route, refactorPreference, mode: 'off', policy: DEFAULT_POLICY, inboxSequence: 0 };
       const ctx = context(frame, 'host');
       store.createFrame(frame);
-      append(ctx, 'task.created', taskId, { goal, sourceRef, route, policy: DEFAULT_POLICY.version });
+      append(ctx, 'task.created', taskId, { goal, sourceRef, route, policy: DEFAULT_POLICY.version, refactorPreference });
       put(ctx, 'policy', DEFAULT_POLICY.version, DEFAULT_POLICY);
       userFact(ctx, sourceRef, goal);
       return finish(taskId, 'host', opId, fingerprint, { status: 'created', taskId, revision: 1 });
@@ -102,7 +104,7 @@ export function openLedger(filename, { clock = Date.now, busyTimeoutMs = 5000 } 
 
   const host = Object.freeze({
     startTask,
-    configure: command('host', 'configure', ['mode'], configure, { optional: ['policy'] }),
+    configure: command('host', 'configure', ['mode'], configure, { optional: ['policy', 'refactorPreference'] }),
     recordFact: command('host', 'recordFact', ['id', 'kind', 'sourceRef', 'text'], recordFact,
       { optional: ['issueKey', 'attemptId', 'outcome', 'actionKey'], revision: true }),
     receiveUserMessage: command('host', 'receiveUserMessage', ['messageId', 'sequence', 'sourceRef'], receiveUserMessage),
@@ -166,14 +168,17 @@ function configure(ctx, input) {
   const policy = Object.hasOwn(input, 'policy') ? policyFrom(input.policy) : ctx.frame.policy;
   const previous = get(ctx, 'policy', policy.version);
   requireCondition(!previous || digest(previous) === digest(policy), 'policy_version_conflict', 'version already has different policy values');
-  if (mode === ctx.frame.mode && policy.version === ctx.frame.policy.version) return { status: 'unchanged', mode };
+  const refactorPreference = refactorPreferenceFrom(input, ctx.frame.refactorPreference);
+  const gateChanged = mode !== ctx.frame.mode || policy.version !== ctx.frame.policy.version;
+  if (!gateChanged && refactorPreference === ctx.frame.refactorPreference) return { status: 'unchanged', mode };
   if (!previous) put(ctx, 'policy', policy.version, policy);
-  const from = { mode: ctx.frame.mode, policy: ctx.frame.policy.version };
+  const from = { mode: ctx.frame.mode, policy: ctx.frame.policy.version, refactorPreference: ctx.frame.refactorPreference };
   ctx.frame.mode = mode;
   ctx.frame.policy = policy;
+  ctx.frame.refactorPreference = refactorPreference;
   save(ctx);
-  append(ctx, 'task.configured', ctx.frame.taskId, { from, mode, policy });
-  invalidateOpen(ctx, 'configuration_changed');
+  append(ctx, 'task.configured', ctx.frame.taskId, { from, mode, policy, refactorPreference });
+  if (gateChanged) invalidateOpen(ctx, 'configuration_changed');
   return { status: 'configured', mode, policyVersion: policy.version };
 }
 
@@ -387,7 +392,7 @@ function budgetFor(ctx) {
 function snapshot(ctx, trusted) {
   const { frame } = ctx;
   const current = bucket => list(ctx, bucket, frame.revision);
-  const proposals = current('proposal');
+  const proposals = current('proposal').map(item => ({ ...item, refactorPreference: refactorPreferenceFrom(item) }));
   const state = {
     ...frame, budget: budgetFor(ctx), pending: pending(ctx).map(item => ({ messageId: item.messageId, sequence: item.sequence })),
     evidence: current('evidence'), entries: current('entry'), reviews: current('review'), proposals,
@@ -418,10 +423,11 @@ function requestDecision(ctx, input) {
   const gate = gateProposal(ctx, proposal, evidence);
   append(ctx, 'decision.evaluated', proposal.id, { issueKey: proposal.issueKey, checkpointId: proposal.checkpointId,
     stage: proposal.stage, nextStep: proposal.nextStep, rationale: proposal.rationale, evidenceRefs: proposal.evidenceRefs,
-    policyVersion: ctx.frame.policy.version, status: gate.status });
+    policyVersion: ctx.frame.policy.version, refactorPreference: ctx.frame.refactorPreference, status: gate.status });
   if (!['registered', 'shadow'].includes(gate.status)) return { status: gate.status, proposalId: proposal.id };
   const interactive = gate.status === 'registered';
   const body = { ...proposal, revision: ctx.frame.revision, policyVersion: ctx.frame.policy.version,
+    refactorPreference: ctx.frame.refactorPreference,
     status: gate.status, grounding: gate.grounding, evidenceSignature: gate.evidenceSignature,
     registeredAt: ctx.now, expiresAt: ctx.now + ctx.frame.policy.ttlMs,
     deliveryState: interactive ? 'reserved' : 'none',
@@ -467,6 +473,7 @@ function proposalFor(ctx, input) {
   const id = identifier(input.proposalId, 'proposalId');
   const proposal = get(ctx, 'proposal', id);
   requireCondition(proposal, 'proposal_not_found', 'proposal does not exist');
+  proposal.refactorPreference = refactorPreferenceFrom(proposal);
   return proposal;
 }
 
@@ -479,7 +486,9 @@ function closeProposal(ctx, proposal, status, reason) {
   proposal.closedReason = reason;
   if (proposal.deliveryState === 'reserved') proposal.deliveryState = 'none';
   proposal.resolvedAt = ctx.now;
-  proposal.resolvedSeq = append(ctx, `decision.${status}`, proposal.id, { proposalRevision: proposal.revision, reason });
+  proposal.resolvedSeq = append(ctx, `decision.${status}`, proposal.id, {
+    proposalRevision: proposal.revision, reason, refactorPreference: ctx.frame.refactorPreference,
+  });
   saveProposal(ctx, proposal);
 }
 
@@ -559,14 +568,15 @@ function answer(ctx, input) {
   if (value === 'skip') {
     proposal.answerSourceRef = sourceRef;
     closeProposal(ctx, proposal, 'skipped', 'user-skipped');
-    append(ctx, 'user.decision', proposal.id, { sourceRef, outcome: 'skip' });
+    append(ctx, 'user.decision', proposal.id, { sourceRef, outcome: 'skip', refactorPreference: ctx.frame.refactorPreference });
     return { status: 'skipped', resume: fallback(ctx, proposal.revision) };
   }
   proposal.selectedOptionId = option.id;
   proposal.selectedScope = option.scope;
   proposal.answerSourceRef = sourceRef;
   closeProposal(ctx, proposal, 'selected', 'user-selected');
-  append(ctx, 'user.decision', proposal.id, { sourceRef, optionId: option.id, scope: option.scope, actionKey: option.actionKey });
+  append(ctx, 'user.decision', proposal.id, { sourceRef, optionId: option.id, scope: option.scope, actionKey: option.actionKey,
+    refactorPreference: ctx.frame.refactorPreference });
   if (option.route === 'keep') return { status: 'selected', optionId: option.id, resume: fallback(ctx, proposal.revision) };
   const grant = {
     id: `grant:${digest([ctx.frame.taskId, proposal.id, option.id])}`, proposalId: proposal.id, revision: proposal.revision,

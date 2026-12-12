@@ -79,6 +79,11 @@ export function digest(value) {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
 
+export function refactorPreferenceFrom(input, fallback = 'balanced') {
+  if (!Object.hasOwn(input, 'refactorPreference')) return fallback;
+  return choice(input.refactorPreference, 'refactorPreference', ['conservative', 'balanced', 'exploratory']);
+}
+
 export const DEFAULT_POLICY = Object.freeze({
   version: 'v0.2-default',
   syncPoints: 3,

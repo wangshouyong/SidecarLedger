@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openLedger } from './core/sidecar-ledger.mjs';
 import { hash, nativeArgs, parameters, proposalFor, toolName, validateChoice } from './global-choice.js';
@@ -8,6 +8,20 @@ const guidance = 'When a real implementation fork would cause material rework, f
 const outcome = (status, detail = {}) => ({ status, ...detail });
 const safeGoal = text => text.length <= 4096 ? text : `${text.slice(0, 4020)}… [full user input in DSH session]`;
 const recentReadLimit = 32;
+const exploration = {
+  conservative: {
+    before: 'Start at the requested change site and the contract it must preserve. Read adjacent code when a concrete dependency blocks a local fix.',
+    after: 'Form a minimal compatible route from the observed implementation. Follow a dependency further if the local route would break a required behavior.',
+  },
+  balanced: {
+    before: 'Read the change site and its direct callers. Look for an existing implementation that could be reused within this boundary.',
+    after: 'Compare the direct fix with a focused local refactor when the observed callers or duplication suggest it could avoid rework.',
+  },
+  exploratory: {
+    before: 'Trace the relevant dependency across adjacent modules. Inspect where state and interface contracts are owned to find a viable structural alternative.',
+    after: 'Compare the local route with a source-supported alternative that moves a responsibility or changes a module boundary. Trace compatibility, migration, verification and rollback costs before presenting it.',
+  },
+};
 
 function within(cwd, file) {
   const path = relative(cwd, file);
@@ -18,15 +32,29 @@ function newInput(task, id, text, ref) {
   if (id === task.input?.id) return;
   task.offer?.controller.abort();
   task.reads.length = 0;
-  task.input = { id, text: safeGoal(text), ref };
+  const [firstLine] = text.split(/\r?\n/u, 1);
+  const override = Object.keys(exploration).find(value => firstLine === `refactorPreference=${value}`);
+  task.input = { id, text: safeGoal(text.trim()), ref, override, refactorPreference: override ?? task.defaultPreference };
   if (task.ledger) revise(task);
+  else if (existsSync(task.filename)) ensureLedger(task);
 }
 
 function revise(task) {
   const { host } = task.ledger;
   const { ref, id, text } = task.input;
   const state = host.status({ taskId: task.id });
-  if (state.sourceRef === ref) { task.revision = state.revision; return; }
+  function configure() {
+    const { refactorPreference } = task.input;
+    if (state.refactorPreference !== refactorPreference) {
+      host.configure({ taskId: task.id, opId: `preference:${randomUUID()}`, mode: state.mode, refactorPreference });
+    }
+  }
+  if (state.sourceRef === ref) {
+    task.revision = state.revision;
+    task.input.refactorPreference = task.input.override ?? state.refactorPreference;
+    configure();
+    return;
+  }
   const messageId = `m:${hash(id)}`;
   const base = { taskId: task.id, messageId };
   const sequence = state.pending.find(item => item.messageId === messageId)?.sequence ?? state.inboxSequence + 1;
@@ -35,6 +63,9 @@ function revise(task) {
   const pending = host.status({ taskId: task.id }).pending;
   for (const item of pending) {
     const current = item.messageId === messageId;
+    // Commit the effective preference while the inbox still blocks decisions. A
+    // replay after classification then sees the same goal and preference together.
+    if (current) configure();
     const answer = host.classifyUserMessage({ taskId: task.id, messageId: item.messageId, opId: `class:${item.messageId}`,
       ...(current ? { disposition: 'revise', goal: text, route: null } : { disposition: 'unchanged' }) });
     task.revision = answer.revision;
@@ -42,19 +73,20 @@ function revise(task) {
   if (receipt.replayed && !pending.length) throw new Error('Replayed user input has already been superseded');
 }
 
-function ensureLedger(task, stateDir) {
+function ensureLedger(task) {
   if (task.ledger) return;
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const ledger = openLedger(join(stateDir, `${hash(task.agent.id)}.sqlite`));
+  mkdirSync(task.stateDir, { recursive: true, mode: 0o700 });
+  const ledger = openLedger(task.filename);
   task.ledger = ledger;
   try {
     try { ledger.host.status({ taskId: task.id }); }
     catch (error) {
       if (error.code !== 'task_not_found') throw error;
-      ledger.host.startTask({ taskId: task.id, opId: 'start', goal: task.input.text, sourceRef: task.input.ref, route: null });
+      ledger.host.startTask({ taskId: task.id, opId: 'start', goal: task.input.text, sourceRef: task.input.ref,
+        route: null, refactorPreference: task.input.refactorPreference });
+      ledger.host.configure({ taskId: task.id, opId: 'start-interactive', mode: 'interactive' });
     }
     revise(task);
-    ledger.host.configure({ taskId: task.id, opId: `interactive:${randomUUID()}`, mode: 'interactive' });
   } catch (error) {
     ledger.close();
     task.ledger = undefined;
@@ -62,7 +94,10 @@ function ensureLedger(task, stateDir) {
   }
 }
 
-export function applyGlobal(ctx, { stateDir } = {}) {
+export function applyGlobal(ctx, { stateDir, refactorPreference = 'balanced' } = {}) {
+  if (typeof refactorPreference !== 'string' || !Object.hasOwn(exploration, refactorPreference)) {
+    throw new Error('refactorPreference must be conservative, balanced or exploratory');
+  }
   if (!stateDir || !isAbsolute(stateDir)) throw new Error('SidecarLedger needs an absolute stateDir for ordinary sessions');
   const tasks = new Map();
   const bySession = new WeakMap();
@@ -71,20 +106,29 @@ export function applyGlobal(ctx, { stateDir } = {}) {
   const root = agent => agent?.id && agent.session?.header?.cwd && agent.session.header.origin !== 'subagent';
   const cwd = agent => ctx.workingDirectory?.get(agent.session) ?? agent.session.header.cwd;
 
-  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+  function acceptMessage({ agent, message }) {
     if (message?.source?.kind !== 'user' || !message.id || !root(agent)) return;
-    const text = message.content.filter(p => p.type === 'text').map(p => p.text).join('\n').trim();
+    const text = message.content.filter(p => p.type === 'text').map(p => p.text).join('\n');
     let task = tasks.get(agent);
-    if (!task && !text) return;
+    if (!text.trim()) {
+      if (task) disarm(task);
+      return task;
+    }
     if (!task) {
-      task = { id: `global:${hash(agent.id)}`, agent, reads: [] };
+      const key = hash(agent.id);
+      task = { id: `global:${key}`, filename: join(stateDir, `${key}.sqlite`), stateDir,
+        agent, reads: [], defaultPreference: refactorPreference };
       tasks.set(agent, task);
       bySession.set(agent.session, task);
     }
     try {
-      if (text) newInput(task, message.id, text, `dsh:${agent.id}:user:${message.id}`);
-      else { task.offer?.controller.abort(); task.input = undefined; task.reads.length = 0; }
-    } catch (error) { task.input = undefined; log.warn('SidecarLedger user input unavailable: %s', error.message); }
+      newInput(task, message.id, text, `dsh:${agent.id}:user:${message.id}`);
+    } catch (error) { disarm(task); log.warn('SidecarLedger user input unavailable: %s', error.message); }
+    return task;
+  }
+  ctx.on('agent/inbox/inserted', event => {
+    const task = acceptMessage(event);
+    if (task) task.sawLiveInput = true;
   }, { global: true });
 
   function disarm(task) {
@@ -103,8 +147,11 @@ export function applyGlobal(ctx, { stateDir } = {}) {
     if (task?.input && task.input.id === message.id) disarm(task);
   }, { global: true });
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    const task = tasks.get(agent);
-    if (task?.input && task.input.id === message.id) task.input.turn = turn;
+    // Resume claims persisted messages without replaying insertions. Once a live
+    // user update arrives, a late claim must never replace that newer steering.
+    let task = tasks.get(agent);
+    if (!task?.sawLiveInput) task = acceptMessage({ agent, message });
+    if (task?.input?.id === message.id) task.input.turn = turn;
   }, { global: true });
   ctx.on('agent/pre-step', ({ agent, turn }, next) => {
     const task = tasks.get(agent);
@@ -133,7 +180,7 @@ export function applyGlobal(ctx, { stateDir } = {}) {
         !isAbsolute(value.path) || !within(dir, value.path) || !Array.isArray(value.lines) || !value.lines.length ||
         !value.lines.every(line => Number.isSafeInteger(line?.number) && line.number > 0 && typeof line.text === 'string')) return;
     try {
-      ensureLedger(task, stateDir);
+      ensureLedger(task);
       const ref = `dsh:${exec.agent.id}:result:${exec.callId}`;
       const id = `read:${hash(ref)}`;
       task.ledger.host.recordFact({ taskId: task.id, revision: task.revision, opId: id, id, kind: 'code', sourceRef: ref,
@@ -146,10 +193,12 @@ export function applyGlobal(ctx, { stateDir } = {}) {
   const enabled = agent => !!(tasks.get(agent)?.input && tasks.get(agent).reads.length && root(agent) && ctx.tools.get('ask_user_question', agent));
   ctx.systemPrompt.section({ name: 'sidecar-ledger:route-choice', order: 7500, interpolate: false,
     text: ({ scope, toolSet }) => {
-      if (!tasks.get(scope)?.input || !root(scope) || !ctx.tools.executable('ask_user_question', scope, toolSet)) return '';
-      if (ctx.tools.executable(toolName, scope, toolSet)) return guidance;
-      return ctx.tools.executable('read', scope, toolSet) && !tasks.get(scope).reads.length
-        ? 'If implementation reveals a material route decision the user owns, inspect the relevant source with read before proposing a choice. Continue routine work directly.' : '';
+      const task = tasks.get(scope);
+      if (!task?.input || !root(scope) || !ctx.tools.executable('ask_user_question', scope, toolSet)) return '';
+      const range = exploration[task.input.refactorPreference];
+      if (ctx.tools.executable(toolName, scope, toolSet)) return `${range.after} ${guidance}`;
+      return ctx.tools.executable('read', scope, toolSet) && !task.reads.length
+        ? `${range.before} If implementation reveals a material route decision the user owns, inspect the relevant source with read before proposing a choice. Continue routine work directly.` : '';
     } });
 
   async function choose(args, exec) {
@@ -196,7 +245,7 @@ export function applyGlobal(ctx, { stateDir } = {}) {
       const shown = host.confirmDelivery({ ...binding, opId: `shown:${packet.id}`, result: 'shown' });
       if (shown.proposalStatus !== 'shown') return outcome(shown.proposalStatus);
       if (answer.custom?.trim()) {
-        newInput(task, offer.callId, answer.custom.trim(), ref);
+        newInput(task, offer.callId, answer.custom, ref);
         task.input.turn = input.turn;
         return outcome('corrected', { text: answer.custom.trim(), message: 'Follow the new user input. The previous options carry no authority.' });
       }

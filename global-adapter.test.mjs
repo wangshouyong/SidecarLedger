@@ -30,6 +30,10 @@ if (!process.env.SIDECAR_DSH_TEST_CHILD) {
     const patch = readFileSync(new URL(manifest.dsh.bundle.patch, manifestUrl), 'utf8');
     assert.deepEqual([...patch.matchAll(/^\s*- id: (\S+)$/gmu)].map(match => match[1]), ['sidecar-ledger-development']);
     assert.ok(patch.includes(`name: '${plugin}'`));
+    assert.match(patch, /^        refactorPreference: balanced$/mu);
+    for (const refactorPreference of ['aggressive', 'toString', null, 1]) {
+      assert.throws(() => bundle.apply({}, { refactorPreference }), /refactorPreference/);
+    }
     for (const file of manifest.files) assert.ok(existsSync(new URL(file, manifestUrl)), file);
   });
 
@@ -90,7 +94,7 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     evaluate: { label: '评估新格式', impact: '核对受影响的调用方', rollback: '放弃评估结论', verify: '只读检查调用位置' },
   };
 
-  async function setup(t, answer) {
+  async function setup(t, answer, config = {}) {
     const root = mkdtempSync(join(tmpdir(), 'sidecar-global-'));
     const cwd = join(root, 'ordinary-project');
     const stateDir = join(root, 'state');
@@ -127,9 +131,14 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     const fs = load('@deepseek-ai/dsh-tool-fs');
     fs.apply(ctx, fs.Config({ readImage: false }));
     load('@deepseek-ai/dsh-tool-ask-user').apply(ctx);
-    const global = ctx.plugin(bundle, { stateDir });
-    fibers.push(global);
-    await global.inertia;
+    let mounted;
+    async function mount(settings) {
+      if (mounted) await mounted.dispose();
+      mounted = ctx.plugin(bundle, { stateDir, ...settings });
+      fibers.push(mounted);
+      await mounted.inertia;
+    }
+    await mount(config);
     assert.ok(ctx.tools.get(name), 'global route tool registered');
     ctx.on('tools/result', (exec, result) => { calls.push({ name: exec.name, callId: exec.callId, result }); }, { global: true });
     function agent(header = {}) {
@@ -151,14 +160,17 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
         return batch.results[0].result;
       } finally { toolSet.dispose(); }
     }
-    function audit(agent) {
+    function withHost(agent, run) {
       const key = createHash('sha256').update(agent.id).digest('hex');
       const path = join(stateDir, `${key}.sqlite`);
       assert.ok(existsSync(path), 'adapter has committed session evidence');
       const ledger = openLedger(path);
       const taskId = `global:${key}`;
-      try { return { ...ledger.host.status({ taskId }), events: ledger.host.events({ taskId, limit: 1000 }) }; }
+      try { return run(ledger.host, taskId); }
       finally { ledger.close(); }
+    }
+    function audit(agent) {
+      return withHost(agent, (host, taskId) => ({ ...host.status({ taskId }), events: host.events({ taskId, limit: 1000 }) }));
     }
     async function observe(agent, offset = line) {
       const read = await call(agent, 'read', { file_path: filename, offset, limit: 1 });
@@ -168,8 +180,164 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
       if (offset === line) assert.equal(read.value.lines[0].text, quote);
       return read;
     }
-    return { cwd, ctx, agent, message, call, audit, observe, questions, calls, currentDirectories };
+    async function prompt(agent) {
+      const signal = new AbortController().signal;
+      const modelSelection = { provider: 'test', model: 'test' };
+      const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection });
+      try {
+        const assembly = await ctx.systemPrompt.assemble({ scope: agent, agent, signal, modelSelection, toolSet });
+        return assembly.sections.find(section => section.name === 'sidecar-ledger:route-choice')?.text ?? '';
+      } finally { toolSet.dispose(); }
+    }
+    return { cwd, ctx, agent, message, call, withHost, audit, observe, prompt, mount, questions, calls, currentDirectories };
   }
+
+  const scopes = {
+    conservative: { before: /change site and the contract it must preserve/u, after: /minimal compatible route/u },
+    balanced: { before: /change site and its direct callers/u, after: /focused local refactor/u },
+    exploratory: { before: /dependency across adjacent modules/u, after: /changes a module boundary/u },
+  };
+
+  test('identical user input and source yield three exploration scopes with the same native decision and budget', async t => {
+    let firstQuestion, firstBudget;
+    const before = new Set(), after = new Set();
+    for (const [refactorPreference, patterns] of Object.entries(scopes)) {
+      const f = await setup(t, () => ({ selected: [request.evaluate.label] }), { refactorPreference });
+      const agent = f.agent();
+      assert.equal(await f.prompt(agent), '');
+      f.message(agent);
+      const initial = await f.prompt(agent);
+      before.add(initial);
+      assert.match(initial, patterns.before);
+      assert.doesNotMatch(initial, /call sidecar_route_choice/u);
+      await f.observe(agent);
+      const grounded = await f.prompt(agent);
+      after.add(grounded);
+      assert.match(grounded, patterns.after);
+      assert.match(grounded, /further inspection cannot resolve, call sidecar_route_choice alone/u);
+      assert.equal((await f.call(agent, name, request)).value.scope, 'evaluate');
+      const state = f.audit(agent);
+      assert.equal(state.refactorPreference, refactorPreference);
+      assert.equal(state.proposals[0].refactorPreference, refactorPreference);
+      assert.equal(state.budget.shown, 1);
+      assert.deepEqual(state.grants, []);
+      const [question] = f.questions[0].questions;
+      const presentation = { question: question.question.replace(f.cwd, '<workspace>'), options: question.options };
+      firstQuestion ??= presentation;
+      firstBudget ??= state.budget;
+      assert.deepEqual(presentation, firstQuestion);
+      assert.deepEqual(state.budget, firstBudget);
+    }
+    assert.equal(before.size, 3);
+    assert.equal(after.size, 3);
+  });
+
+  test('only an exact first line overrides the host for one revision and remains in the audit', async t => {
+    const f = await setup(t, () => ({ selected: [] }), { refactorPreference: 'conservative' });
+    const agent = f.agent();
+    const directive = 'refactorPreference=exploratory';
+    const inputs = [
+      [`${directive}\r\n${goal}`, 'exploratory'], [goal, 'conservative'],
+      [`refactorPreference=balanced\n${goal}`, 'balanced'], [`\n${directive}\n${goal}`, 'conservative'],
+      [` ${directive}\n${goal}`, 'conservative'], [`${directive} \n${goal}`, 'conservative'],
+      [`${goal}\n${directive}`, 'conservative'], ['评估大重构，尽量多找几种路线。', 'conservative'],
+      ['refactorPreference=Exploratory', 'conservative'], ['refactorPreference=wide', 'conservative'],
+    ];
+    for (const [index, [text, expected]] of inputs.entries()) {
+      const message = f.message(agent, text);
+      assert.match(await f.prompt(agent), scopes[expected].before);
+      await f.observe(agent);
+      assert.match(await f.prompt(agent), scopes[expected].after);
+      const state = f.audit(agent);
+      assert.equal(state.revision, index + 1);
+      assert.equal(state.refactorPreference, expected);
+      assert.equal(state.goal, text.trim());
+      assert.equal(state.sourceRef, `dsh:${agent.id}:user:${message.id}`);
+      assert.ok(state.evidence.some(fact => fact.kind === 'user-message' && fact.text === text.trim()));
+      assert.equal(state.budget.shown, 0);
+    }
+    assert.deepEqual(f.questions, []);
+  });
+
+  test('a preference revision preserves a host-disabled decision gate and its budget', async t => {
+    const f = await setup(t, () => ({ selected: [request.evaluate.label] }));
+    const agent = f.agent();
+    f.message(agent);
+    await f.observe(agent);
+    f.withHost(agent, (host, taskId) => host.configure({ taskId, opId: 'disable', mode: 'off' }));
+    const previous = f.audit(agent);
+    f.message(agent, `refactorPreference=exploratory\n${goal}`);
+    await f.observe(agent);
+    assert.equal((await f.call(agent, name, request)).value.status, 'off');
+    const current = f.audit(agent);
+    assert.equal(current.refactorPreference, 'exploratory');
+    assert.equal(current.mode, 'off');
+    assert.deepEqual(current.budget, previous.budget);
+    assert.deepEqual(current.grants, []);
+    assert.deepEqual(f.questions, []);
+  });
+
+  for (const mode of ['off', 'shadow']) {
+    test(`the first read after reopening a ${mode} ledger preserves its delivery mode`, async t => {
+      const f = await setup(t, () => ({ selected: [request.evaluate.label] }));
+      const first = f.agent();
+      const message = f.message(first, `refactorPreference=exploratory\n${goal}`);
+      await f.observe(first);
+      f.withHost(first, (host, taskId) => host.configure({ taskId, opId: 'set-mode', mode }));
+      const previous = f.audit(first);
+      await f.mount({ refactorPreference: 'conservative' });
+      const resumed = { id: first.id, session: { header: { ...first.session.header } } };
+      agentEvents(f.ctx, resumed).emit('agent/inbox/claimed', { message, turn: 2 });
+      await f.observe(resumed);
+      assert.equal(f.audit(resumed).mode, mode);
+      assert.equal((await f.call(resumed, name, request)).value.status, mode);
+      const state = f.audit(resumed);
+      assert.equal(state.refactorPreference, 'exploratory');
+      assert.deepEqual(state.budget, previous.budget);
+      assert.deepEqual(f.questions, []);
+    });
+  }
+
+  test('a late claim for an older live message cannot revise or disarm the newer steering', async t => {
+    const f = await setup(t, () => ({ selected: [] }));
+    const agent = f.agent();
+    const events = agentEvents(f.ctx, agent);
+    const older = f.message(agent, `refactorPreference=conservative\n${goal}`);
+    await f.observe(agent);
+    const current = f.message(agent, `refactorPreference=exploratory\n${goal}`);
+    const before = f.audit(agent);
+    events.emit('agent/inbox/claimed', { message: older, turn: 1 });
+    f.ctx.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 1 } });
+    assert.deepEqual(f.audit(agent).events, before.events);
+    assert.match(await f.prompt(agent), scopes.exploratory.before);
+    events.emit('agent/inbox/claimed', { message: current, turn: 2 });
+    await f.observe(agent);
+    assert.match(await f.prompt(agent), scopes.exploratory.after);
+    f.ctx.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 2 } });
+    assert.equal(await f.prompt(agent), '');
+  });
+
+  test('a restored pending input reopens its recorded preference before the first read; the next input uses the current default', async t => {
+    const f = await setup(t, () => ({ selected: [] }), { refactorPreference: 'exploratory' });
+    const first = f.agent();
+    const message = f.message(first);
+    await f.observe(first);
+    const initial = f.audit(first);
+    await f.mount({ refactorPreference: 'conservative' });
+    const resumed = { id: first.id, session: { header: { ...first.session.header } } };
+    const events = agentEvents(f.ctx, resumed);
+    events.emit('agent/inbox/claimed', { message, turn: 2 });
+    assert.match(await f.prompt(resumed), scopes.exploratory.before);
+    assert.deepEqual(f.audit(resumed).events, initial.events);
+    assert.equal((await f.call(resumed, name, request)).error.info.code, 'UNKNOWN_TOOL');
+    await f.observe(resumed);
+    assert.match(await f.prompt(resumed), scopes.exploratory.after);
+    f.message(resumed, '核对原有输入。');
+    assert.match(await f.prompt(resumed), scopes.conservative.before);
+    assert.equal(f.audit(resumed).refactorPreference, 'conservative');
+    assert.equal(f.audit(resumed).revision, initial.revision + 1);
+    assert.deepEqual(f.questions, []);
+  });
 
   for (const [option, scope] of [['keep', 'continue'], ['evaluate', 'evaluate']]) {
     test(`ordinary root uses the observed source window and native ${option} option`, async t => {
@@ -380,19 +548,26 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     assert.deepEqual(state.grants, []);
   });
 
-  test('custom correction records the new goal without a grant', async t => {
-    const correction = '只补充历史输入的契约测试。';
-    const f = await setup(t, () => ({ selected: [], custom: correction }));
-    const agent = f.agent();
-    f.message(agent);
-    await f.observe(agent);
-    await f.call(agent, name, request);
-    const state = f.audit(agent);
-    assert.equal(state.goal, correction);
-    assert.equal(state.revision, 2);
-    assert.equal(state.events.some(e => e.kind === 'decision.invalidated'), true);
-    assert.equal(state.events.some(e => e.kind === 'grant.issued'), false);
-  });
+  for (const [correction, expected] of [
+    ['只补充历史输入的契约测试。', 'balanced'],
+    ['refactorPreference=exploratory\n先检查接口迁移的影响。', 'exploratory'],
+    [' refactorPreference=exploratory\n优先审查输入校验。', 'balanced'],
+  ]) {
+    test(`custom correction ${JSON.stringify(correction)} records the new goal and ${expected} preference without a grant`, async t => {
+      const f = await setup(t, () => ({ selected: [], custom: correction }));
+      const agent = f.agent();
+      f.message(agent, `refactorPreference=conservative\n${goal}`);
+      await f.observe(agent);
+      await f.call(agent, name, request);
+      const state = f.audit(agent);
+      assert.equal(state.goal, correction.trim());
+      assert.equal(state.revision, 2);
+      assert.equal(state.refactorPreference, expected);
+      assert.match(await f.prompt(agent), scopes[expected].before);
+      assert.equal(state.events.some(e => e.kind === 'decision.invalidated'), true);
+      assert.equal(state.events.some(e => e.kind === 'grant.issued'), false);
+    });
+  }
 
   test('same-workspace roots isolate source receipts, native answers and steering', async t => {
     const correction = '暂停提议格式改动，先补旧格式的测试。';

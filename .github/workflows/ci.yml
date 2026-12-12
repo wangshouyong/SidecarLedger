@@ -23,3 +23,5 @@ jobs:
         run: node examples/model-selector.mjs
       - name: Test SQLite persistence and CLI concurrency
         run: node --test ledger-core.test.mjs ledger-concurrency.test.mjs
+      - name: Check the standalone host adapter contract
+        run: node global-adapter.test.mjs --contract-only

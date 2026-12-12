@@ -1,4 +1,4 @@
-# 旁路本体接口契约 v0.2.0
+# 旁路本体接口契约 v0.3.0
 
 本体独立于 DSH，通过本地 JavaScript 接口和命令行操作单个 SQLite 文件。适配器可按以下契约接入自己的 Agent 执行环、用户消息与裁决界面。
 
@@ -15,8 +15,8 @@
 
 | 入口 | 操作及要求 |
 | --- | --- |
-| `host.startTask` | `taskId, opId, goal, sourceRef, route`。`route` 可为 `null` 或 `{id, label}`，表示已授权的保守路线。创建第 1 个目标版本及关联用户需求证据。默认关闭对外裁决。 |
-| `host.configure` | `taskId, opId, mode, policy?`。`mode` 为 `off`、`shadow` 或 `interactive`。仅可信入口可切换模式和策略。策略配置见下文。 |
+| `host.startTask` | `taskId, opId, goal, sourceRef, route, refactorPreference?`。`route` 可为 `null` 或 `{id, label}`，表示已授权的保守路线。创建第 1 个目标版本及关联用户需求证据。初始偏好默认为 `balanced`，默认关闭对外裁决。 |
+| `host.configure` | `taskId, opId, mode, policy?, refactorPreference?`。`mode` 必填，可为 `off`、`shadow` 或 `interactive`。宿主只改偏好时传当前 `mode`。省略 `policy` 或 `refactorPreference` 分别保留当前值。有效配置有变化返回 `status=configured`，相同配置返回 `status=unchanged`。 |
 | `host.recordFact` | `taskId, revision, opId, id, kind, sourceRef, text`。`kind` 为 `user-message`、`code`、`tool-result`、`validation` 或 `attempt`。`attempt` 额外传 `issueKey, attemptId, outcome`，其中 `outcome` 为 `success` 或 `failure`。`validation` 代表已成功的验证，额外传它支持的 `actionKey`。同一来源事实与同一操作尝试去重，重复请求返回已有的证据 ID。 |
 | `agent.recordObservation` | `taskId, revision, opId, id, kind, issueKey, entityKey, evidenceRefs, text`。`kind` 为 `sync-point`、`patch-layer`、`listener-source`、`existing-state-coupling` 或 `affected-file`。`entityKey` 是该对象的规范标识，同一问题同一对象只计一次。必须挂当前版本的宿主证据。 |
 | `agent.writeEntry` | `taskId, revision, opId, id, type, status, text, evidenceRefs`。`type` 为 `constraint`、`assumption`、`dru` 或 `task`。约束再带 `classification=hard/soft/candidate`。可选 `decisionImpact, voi, dependsOn, trigger, rollback, verify`。模型状态为 `open/active/pending-evidence/obsolete`。人类裁决通过独立入口追加。 |
@@ -31,6 +31,14 @@
 | `host.consumeGrant` | `taskId, revision, opId, grantId, scope, actionKey`。作用域与动作键必须完全匹配，当前版本且无待分类用户消息才可消费。每条授权仅消费一次。 |
 | `agent.status` / `host.status` | `taskId`。读取同一数据库快照下的当前目标、账本、复审、提议、预算与待分类消息。`host` 额外读取活跃授权与未对账投递。 |
 | `host.events` | `taskId, after?, limit?`。按审计序号读取事件。本地查询默认 100 条，支持分页。 |
+
+### 任务级重构偏好
+
+`refactorPreference` 描述用户愿意在当前任务中考虑哪种路线。`conservative` 优先考虑局部改动，`balanced` 权衡局部改动与结构调整，`exploratory` 鼓励比较有证据支撑的结构替代方案。仅接受这三个精确字符串，显式传 `null` 或其他值抛出 `LedgerError`，错误码为 `invalid_input`。`host.status` 与 `agent.status` 的顶层 `refactorPreference` 是当前值，跨目标修订保留。
+
+`proposals[].refactorPreference` 固定为提交时的偏好。`host.events` 中 `decision.evaluated` 包括未登记的判断，`decision.shadowed` 与 `decision.registered` 包括已保存的提议，三者的 `data.refactorPreference` 均为评估时的值。随后关闭提议及 `user.decision` 事件记录各自发生时的值。旧库缺少此字段的任务与提议在快照中读为 `balanced`，旧审计事件保持原貌，读取方可将缺失的历史偏好解释为 `balanced`。按原参数及 `opId` 重放返回原始收据。
+
+单独更新偏好只改变后续路线比较所用的上下文，保留目标版本、现有提议和授权。三档共用同一套复审门槛、投递预算、证据去重、拒绝冷却和一次性授权规则。展示次数由策略与投递状态决定，选择某个偏好不授予评估或实施权限。
 
 ### 策略值
 

@@ -34,9 +34,28 @@ Two replays we excluded taught us something else. In each, the user's correction
 2. **The ledger checks whether the question can be shown.** It checks the goal revision, evidence references, previous proposals and remaining question budget. A host can use shadow mode to record questions it would have asked. Interactive mode allows two displayed questions per task by default. [Ledger rules](sidecar-ledger.mjs)
 3. **The host acts on the answer.** A read-only evaluation gets a single-use grant tied to that goal revision and action. SQLite stores the decision and its receipt so a restarted host can tell whether the grant has been spent. The host retains control over file access. [Runnable example](examples/model-selector.mjs) · [Concurrency tests](ledger-concurrency.test.mjs)
 
+## How far should the assistant explore a refactor?
+
+Suppose the task is to fix three panels that occasionally scroll out of sync. `refactorPreference` guides the assistant's search for alternatives before it proposes a change.
+
+| Setting | What to inspect on this task |
+| --- | --- |
+| `conservative` | Trace the existing scroll listeners and look for a local fix you can verify. |
+| `balanced` (default) | Start locally. If all three listeners need the same fix, compare it with sharing the synchronization logic. |
+| `exploratory` | Even when a local fix is viable, investigate whether one scroll container could work and what that would mean for keyboard focus and independent scrolling. |
+
+In DSH, put the setting on the first line of the task message:
+
+```text
+refactorPreference=exploratory
+Fix the scrolling glitch. Preserve keyboard focus and independent scrolling in each panel.
+```
+
+All three settings must respect the explicit requirement to preserve independent scrolling. A vote to evaluate a route still grants only a read-only evaluation. The next ordinary task uses the host's configured default. Other hosts can set the preference through `host.startTask` or `host.configure` and read it back from the task snapshot and proposal records. [API contract](CORE-CONTRACT.zh-CN.md) · [DSH adapter guide](dsh-bundle/README.md)
+
 ## Try it locally
 
-Use Node.js 22 LTS from 22.16.0 onward, or Node.js 24+. The core uses SQLite’s `database.isTransaction` for rollback. CI runs the commands below on 22.16.0, 22.23.4 and 24.14.1. This checkout contains [core v0.2.0](package.json) and [DSH adapter v0.3.0](dsh-bundle/package.json). The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
+Use Node.js 22 LTS from 22.16.0 onward, or Node.js 24+. The core uses SQLite’s `database.isTransaction` for rollback. CI runs the commands below on 22.16.0, 22.23.4 and 24.14.1. This checkout contains [core v0.3.0](package.json) and [DSH adapter v0.4.0](dsh-bundle/package.json). The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
 
 ```sh
 git clone https://github.com/wangshouyong/SidecarLedger.git
@@ -71,6 +90,8 @@ try {
 ## What have we tested?
 
 In a replay of five pairs of early and late task snapshots, the revised review rule asked zero questions at the early checkpoints and one at the later checkpoints. That question was about which models to list in chat. Three controls were expected to stay quiet. One case had an inconclusive reference judgment. The sample is too small to estimate false positives, missed decisions or time saved.
+
+We also gave three independent assistants the same synthetic scrolling bug, changing only the post-read exploration guidance, once per setting. All three wanted to trace event timing before asking the user. Conservative and balanced both suggested sharing one pending animation frame. Exploratory also considered moving vertical synchronization into the parent component and described the migration and rollback. These were written proposals. Repair quality and user preference remain open questions.
 
 The portable tests exercise SQLite persistence, restart recovery, concurrent CLI writers and single-use grants. The repository includes shareable test inputs. Private session transcripts stay local.
 
