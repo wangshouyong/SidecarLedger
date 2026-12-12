@@ -4,7 +4,12 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openLedger } from './core/sidecar-ledger.mjs';
 import { hash, nativeArgs, parameters, proposalFor, toolName, validateChoice } from './global-choice.js';
 
-const guidance = 'When a real implementation fork would cause material rework, first finish shared work and inspect the source. If a concrete next operation depends on a user-owned tradeoff that further inspection cannot resolve, call sidecar_route_choice alone before that operation. Before turning ambiguous user wording into acceptance criteria, tests, or shipped behavior, check whether two plausible readings would produce noticeably different user-visible outcomes. If the conversation and source leave both open, use that tool to ask one concrete question naming the two outcomes before committing to either, even for a small change. If context settles it, proceed. Quote a source line you actually read. Describe both routes and consequences in the user’s language. Keep routine coding, verification, and decisions already delegated to you moving. A choice only continues existing authority or requests read-only evaluation; it never authorizes edits. A skipped, stale, cancelled, or unconfirmed question grants nothing. Do not simulate a user choice.';
+const advice = [
+  'When the user asks for an opinion or a recommendation, answer directly in chat.',
+  'If the available source or user-provided constraints support a useful refactor, describe it alongside the direct approach. State the evidence, your recommendation, its benefit and cost, and what would change your recommendation.',
+  'If evidence is thin, identify the uncertainty. For advice alone, leave implementation to the user’s decision and finish in chat without opening a choice panel or editing files.',
+].join(' ');
+const guidance = 'During authorized implementation, when a real implementation fork would cause material rework, first finish shared work and inspect the source. If a concrete next operation depends on a user-owned tradeoff that further inspection cannot resolve, call sidecar_route_choice alone before that operation. Before turning ambiguous user wording into acceptance criteria, tests, or shipped behavior, check whether two plausible readings would produce noticeably different user-visible outcomes. If the conversation and source leave both open, use that tool to ask one concrete question naming the two outcomes before committing to either, even for a small change. If context settles it, proceed. Quote a source line you actually read. Describe both routes and consequences in the user’s language. Keep routine coding, verification, and decisions already delegated to you moving. A choice only continues existing authority or requests read-only evaluation; it never authorizes edits. A skipped, stale, cancelled, or unconfirmed question grants nothing. Do not simulate a user choice.';
 const outcome = (status, detail = {}) => ({ status, ...detail });
 const safeGoal = text => text.length <= 4096 ? text : `${text.slice(0, 4020)}… [full user input in DSH session]`;
 const recentReadLimit = 32;
@@ -194,11 +199,14 @@ export function applyGlobal(ctx, { stateDir, refactorPreference = 'balanced' } =
   ctx.systemPrompt.section({ name: 'sidecar-ledger:route-choice', order: 7500, interpolate: false,
     text: ({ scope, toolSet }) => {
       const task = tasks.get(scope);
-      if (!task?.input || !root(scope) || !ctx.tools.executable('ask_user_question', scope, toolSet)) return '';
+      if (!task?.input || !root(scope)) return '';
       const range = exploration[task.input.refactorPreference];
-      if (ctx.tools.executable(toolName, scope, toolSet)) return `${range.after} ${guidance}`;
-      return ctx.tools.executable('read', scope, toolSet) && !task.reads.length
-        ? `${range.before} If implementation reveals a material route decision the user owns, inspect the relevant source with read before proposing a choice. Continue routine work directly.` : '';
+      if (task.reads.length) {
+        const canAsk = ctx.tools.executable('ask_user_question', scope, toolSet) && ctx.tools.executable(toolName, scope, toolSet);
+        const decision = canAsk ? guidance : 'Continue authorized work common to the routes. If the next operation depends on an unresolved user decision, explain the alternatives and ask in chat before taking that step.';
+        return `${advice} ${range.after} ${decision}`;
+      }
+      return ctx.tools.executable('read', scope, toolSet) ? `${advice} ${range.before}` : advice;
     } });
 
   async function choose(args, exec) {
@@ -279,7 +287,7 @@ export function applyGlobal(ctx, { stateDir, refactorPreference = 'balanced' } =
     }
   }
 
-  ctx.tools.register({ name: toolName, description: 'Ask the user about a material implementation fork grounded in a successful source read from this session.',
+  ctx.tools.register({ name: toolName, description: 'Ask when an authorized implementation step depends on a user decision grounded in a successful source read. Answer requests for advice directly in chat.',
     parameters, output: { schema: { type: 'object', additionalProperties: true }, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
     execute: choose }, { when: ({ agent }) => enabled(agent) });
 

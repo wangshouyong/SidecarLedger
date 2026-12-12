@@ -44,6 +44,8 @@ Suppose the task is to fix three panels that occasionally scroll out of sync. `r
 | `balanced` (default) | Start locally. If all three listeners need the same fix, compare it with sharing the synchronization logic. |
 | `exploratory` | Even when a local fix is viable, investigate whether one scroll container could work and what that would mean for keyboard focus and independent scrolling. |
 
+If you ask whether the panels are worth refactoring, the assistant should give its recommendation in chat. For example, a local fix could stop stale scroll updates. Sharing synchronization could also remove repeated fixes across the three listeners, at the cost of checking focus and independent scrolling again. You decide whether to implement it. The route panel is for an unresolved choice that blocks an actual next step.
+
 In DSH, put the setting on the first line of the task message:
 
 ```text
@@ -55,7 +57,7 @@ All three settings must respect the explicit requirement to preserve independent
 
 ## Try it locally
 
-Use Node.js 22 LTS from 22.16.0 onward, or Node.js 24+. The core uses SQLite’s `database.isTransaction` for rollback. CI runs the commands below on 22.16.0, 22.23.4 and 24.14.1. This checkout contains [core v0.3.0](package.json) and [DSH adapter v0.4.0](dsh-bundle/package.json). The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
+Use Node.js 22 LTS from 22.16.0 onward, or Node.js 24+. The core uses SQLite’s `database.isTransaction` for rollback. CI runs the commands below on 22.16.0, 22.23.4 and 24.14.1. This checkout contains [core v0.3.0](package.json) and [DSH adapter v0.4.1](dsh-bundle/package.json). The example scripts the conversation and uses a real temporary SQLite database. It runs offline with no API key or third-party npm packages.
 
 ```sh
 git clone https://github.com/wangshouyong/SidecarLedger.git

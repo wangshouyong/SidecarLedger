@@ -44,6 +44,8 @@
 | `balanced` 均衡（默认） | 先查局部故障。如果三处监听器都有同样的问题，再比较共享逻辑能否减少重复修补。 |
 | `exploratory` 积极探索 | 即使局部修复可行，也检查三个面板能否共用一个滚动容器，并说明对焦点和独立滚动的影响。 |
 
+如果你问“这块值得重构吗”，助手应在聊天里直接给判断。比如三处监听器都在回写旧位置，局部修复可以先消除跳动，共享同步逻辑可以减少三处重复改动，但需要多验证键盘焦点和独立滚动。助手应说明推荐哪条以及理由，由你决定是否实施。执行中下一步确实遇到未决取舍时才需要路线面板。
+
 在 DSH 中，给这次任务的消息加一行即可：
 
 ```text
@@ -55,7 +57,7 @@ refactorPreference=exploratory
 
 ## 在本机试一次
 
-使用 Node.js 22 LTS（22.16.0 起）或 Node.js 24+。下限由事务回滚需要的 `database.isTransaction` 决定。CI 在 22.16.0、22.23.4 和 24.14.1 上运行下文两条命令。本版包含[核心 v0.3.0](package.json) 和 [DSH 适配器 v0.4.0](dsh-bundle/package.json)。示例在临时 SQLite 数据库里模拟助手和用户的对话，离线可跑，无需 API 密钥或额外的 npm 包。
+使用 Node.js 22 LTS（22.16.0 起）或 Node.js 24+。下限由事务回滚需要的 `database.isTransaction` 决定。CI 在 22.16.0、22.23.4 和 24.14.1 上运行下文两条命令。本版包含[核心 v0.3.0](package.json) 和 [DSH 适配器 v0.4.1](dsh-bundle/package.json)。示例在临时 SQLite 数据库里模拟助手和用户的对话，离线可跑，无需 API 密钥或额外的 npm 包。
 
 ```sh
 git clone https://github.com/wangshouyong/SidecarLedger.git

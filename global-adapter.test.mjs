@@ -94,7 +94,7 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     evaluate: { label: '评估新格式', impact: '核对受影响的调用方', rollback: '放弃评估结论', verify: '只读检查调用位置' },
   };
 
-  async function setup(t, answer, config = {}) {
+  async function setup(t, answer, config = {}, { nativeQuestions = true } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'sidecar-global-'));
     const cwd = join(root, 'ordinary-project');
     const stateDir = join(root, 'state');
@@ -130,7 +130,7 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     load('@deepseek-ai/dsh-tool-executor-native').apply(ctx);
     const fs = load('@deepseek-ai/dsh-tool-fs');
     fs.apply(ctx, fs.Config({ readImage: false }));
-    load('@deepseek-ai/dsh-tool-ask-user').apply(ctx);
+    if (nativeQuestions) load('@deepseek-ai/dsh-tool-ask-user').apply(ctx);
     let mounted;
     async function mount(settings) {
       if (mounted) await mounted.dispose();
@@ -213,6 +213,8 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
       await f.observe(agent);
       const grounded = await f.prompt(agent);
       after.add(grounded);
+      assert.match(initial, /answer directly in chat/u);
+      assert.match(grounded, /answer directly in chat/u);
       assert.match(grounded, patterns.after);
       assert.match(grounded, /further inspection cannot resolve, call sidecar_route_choice alone/u);
       assert.equal((await f.call(agent, name, request)).value.scope, 'evaluate');
@@ -231,6 +233,27 @@ if (!contractOnly && process.env.DSH_NODE_EXECUTABLE && !process.versions.electr
     assert.equal(before.size, 3);
     assert.equal(after.size, 3);
   });
+
+  for (const nativeQuestions of [true, false]) {
+    test(`an opinion request gets chat guidance before and after a read (native questions ${nativeQuestions})`, async t => {
+      const f = await setup(t, () => assert.fail('advice should not open a panel'), {}, { nativeQuestions });
+      const agent = f.agent();
+      f.message(agent, '你觉得这里值得重构吗？');
+      const initial = await f.prompt(agent);
+      await f.observe(agent);
+      const grounded = await f.prompt(agent);
+      for (const prompt of [initial, grounded]) {
+        assert.match(prompt, /answer directly in chat/u);
+        assert.match(prompt, /evidence, your recommendation, its benefit and cost/u);
+        assert.match(prompt, /leave implementation to the user’s decision/u);
+      }
+      assert.equal(grounded.includes('call sidecar_route_choice'), nativeQuestions);
+      if (!nativeQuestions) assert.match(grounded, /ask in chat before taking that step/u);
+      assert.deepEqual(f.audit(agent).proposals, []);
+      assert.equal(f.audit(agent).budget.shown, 0);
+      assert.deepEqual(f.calls.map(call => call.name), ['read']);
+    });
+  }
 
   test('only an exact first line overrides the host for one revision and remains in the audit', async t => {
     const f = await setup(t, () => ({ selected: [] }), { refactorPreference: 'conservative' });
