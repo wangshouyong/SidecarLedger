@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SidecarLedger development guidance",
+    "description": "The main agent uses the user's goals to assess design choices. A valid [GATE] completion in native Todo prompts a design comparison on the next main request. Tool results from this turn highlight overlapping responsibilities, bypassed wrappers and lingering references. Coverage is limited to observed code. The plugin does not block edits, make extra model calls or access old ledgers."
+  }
+}

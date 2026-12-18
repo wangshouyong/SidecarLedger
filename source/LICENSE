@@ -1,0 +1,41 @@
+SidecarLedger Limited Use License, Version 1.0
+
+Copyright (c) 2026 wangshouyong (https://github.com/wangshouyong)
+
+1. Scope. This license applies to the SidecarLedger source code, adapter,
+examples, tests and documentation distributed with this license (the Work).
+It also applies to your use of copies and modifications of that Work.
+
+2. Permitted uses. The copyright holder grants you a non-exclusive,
+royalty-free right to download, copy, run and modify the Work to the extent
+needed for the following purposes:
+
+(a) non-commercial academic research and teaching;
+(b) personal, non-commercial use; or
+(c) internal, non-production verification by an enterprise, including testing
+    functionality, compatibility and suitability for possible adoption.
+
+An enterprise may perform the verification described in (c) without a
+separate license. Keep this license and the copyright notice with copies.
+You may publish your own research findings, evaluation results and links to
+the repository. This license grants no general right to redistribute the
+Work or modified copies outside the permitted activities.
+
+3. Commercial use. All commercial use beyond the internal verification
+expressly permitted in 2(c) requires prior, separate written authorization
+from the copyright holder. This includes use in a business's production
+workflows, embedding the Work in a commercial product or service, offering
+it as a hosted commercial service, resale, and paid work for clients using
+the Work. A public download or an authorization request grants no commercial
+rights. For commercial authorization, contact the copyright holder at:
+https://github.com/wangshouyong/SidecarLedger/issues/new?template=commercial-authorization.md
+
+4. Other rights. All rights not expressly granted are reserved. This license
+has no automatic conversion date. Nothing in this license limits rights
+you have independently under applicable law.
+
+5. Disclaimer. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NON-INFRINGEMENT. TO THE EXTENT PERMITTED BY LAW, THE COPYRIGHT
+HOLDER SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM THE WORK OR ITS USE.

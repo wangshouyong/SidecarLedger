@@ -1,0 +1,46 @@
+{
+  "name": "sidecar-ledger-dsh",
+  "version": "0.23.0",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "Guide design decisions in DeepSeek Harness with native Todo signals and source evidence from the current turn.",
+  "type": "module",
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./development.js",
+    "./development": "./development.js",
+    "./locale/*.json": "./locale/*.json",
+    "./development/locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./development/icon": "./icon.svg"
+  },
+  "files": [
+    "development.js",
+    "intent.js",
+    "gate.js",
+    "gate-prompts.js",
+    "GATE.md",
+    "CHANGELOG.md",
+    "global.js",
+    "workspace.js",
+    "architecture.js",
+    "native-discovery.js",
+    "patch-review.js",
+    "core/architecture-index.mjs",
+    "core/source-facts.mjs",
+    "core/syntax.bundle.cjs",
+    "core/THIRD-PARTY.txt",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

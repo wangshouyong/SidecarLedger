@@ -1,3 +1,5 @@
+> 本页介绍旧版 SQLite 核心 0.3.0 和适配器 0.4.1。使用当前 DSH 插件请看[项目首页](<README.md>)。
+
 # SidecarLedger — 让 AI 编程助手在写下产品取舍前问你一句的本地决策账本
 
 [![Linux 与 Windows 核心测试](https://github.com/wangshouyong/SidecarLedger/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wangshouyong/SidecarLedger/actions/workflows/ci.yml)
@@ -6,7 +8,7 @@
 
 **SidecarLedger 让 AI 编程助手能在写下这类决定前问你一句，再记住你的回答，以及你同意它接下来做什么。** 它是给编程助手开发者接入的 Node.js 工具。下面是接入后可以怎样用它。
 
-[English](README.md) · [可运行示例](examples/model-selector.mjs) · [许可范围与商用授权](#许可范围与商用授权)
+[English](https://github.com/wangshouyong/SidecarLedger/blob/adapter-v0.4.1/README.md) · [可运行示例](examples/model-selector.mjs) · [许可范围与商用授权](#许可范围与商用授权)
 
 ## 三个场景，看它什么时候派得上用场
 
